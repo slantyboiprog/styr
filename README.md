@@ -17,6 +17,8 @@ quickest way to test (play it with a MIDI keyboard or the on-screen keyboard in 
 
 Each MIDI note triggers all loaded slots. Per slot, the signal path is:
 
+0. **Trim**: drag the two amber handles on a slot's waveform to set where the one-shot starts (START) and ends (END), in % of its length. Playback, LOOP, FRAG, SCATTER and the granulizer all stay inside that region, and G-POS is relative to it. Double-click a handle to reset it. DICE leaves the trim alone, INIT resets it.
+0b. **Envelopes**: every slot has its own ADSR (ENVELOPE row), and the LAYER ENVELOPE under the monitor shapes all three slots together. ATTACK 1 ms-2 s, DECAY 5 ms-3 s, SUSTAIN 0-100 %, RELEASE 5 ms-4 s. Releasing a key starts the release of the layer and of every slot, so a one-shot is cut by its release when the note is shorter than the sample (raise RELEASE to let it ring). The monitor curve is drawn on a real time axis with the exact times underneath. DICE leaves the envelopes, the trim and OUTPUT alone.
 1. **Playback**: pitch +/-24 semitones (PITCH) plus the MIDI note (C3 = original pitch), REV, LOOP, FREEZE.
 2. **FRAG / SCATTER**: Hann-windowed fragments (400 ms down to 12 ms). FRAG also adds stutter repeats; SCATTER makes fragments jump to random positions and play backwards.
 3. **GRANULIZER** (GRAIN button): replaces step 2 with a grain cloud. G-SIZE 5-250 ms, G-RATE 2-80 grains/s, G-POS = where in the sample, G-SPRAY = position and pitch scatter. Gain is normalised by grain overlap.
@@ -37,7 +39,7 @@ Your DAW project also stores everything automatically (sample paths included). K
 
 ## Status
 
-Written without a compiler available, so it has not been built or listened to yet. Likely first-build tweaks:
+The sources compile cleanly against JUCE 8.0.4, but the plugin has not been fully built, run or listened to yet. Likely first-build tweaks:
 * if the output level is wrong by a constant factor, change `kIfftScale` in `Dsp.h`
 * the output is mono (duplicated to both channels)
 * the audio thread may free an old sample when you replace one mid-playback (rare; fine for now)
