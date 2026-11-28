@@ -2,9 +2,9 @@
 #include "PluginEditor.h"
 using namespace juce;
 
-static const char* kFloatIds[]   = { "frag", "scatter", "morph", "smear", "pitch", "tone", "gsize", "grate", "gpos", "gspray" };
-static const char* kFloatNames[] = { "Frag", "Scatter", "Morph", "Smear", "Pitch", "Tone", "Grain Size", "Grain Rate", "Grain Pos", "Grain Spray" };
-static const float kFloatDef[]   = { 35, 20, 50, 25, 50, 50, 40, 55, 30, 20 };
+static const char* kFloatIds[]   = { "frag", "scatter", "morph", "smear", "pitch", "tone", "gsize", "grate", "gpos", "gspray", "start", "end" };
+static const char* kFloatNames[] = { "Frag", "Scatter", "Morph", "Smear", "Pitch", "Tone", "Grain Size", "Grain Rate", "Grain Pos", "Grain Spray", "Start", "End" };
+static const float kFloatDef[]   = { 35, 20, 50, 25, 50, 50, 40, 55, 30, 20, 0, 100 };
 static const char* kBoolIds[]    = { "rev", "frz", "loop", "gon" };
 static const char* kBoolNames[]  = { "Reverse", "Freeze", "Loop", "Grain On" };
 
@@ -21,7 +21,7 @@ AudioProcessorValueTreeState::ParameterLayout StyrProcessor::createLayout()
     for (int s = 0; s < 3; ++s)
     {
         const String S = String::charToString("ABC"[s]);
-        for (int i = 0; i < 10; ++i) p.emplace_back(pct(slotId(s, kFloatIds[i]), S + " " + kFloatNames[i], kFloatDef[i]));
+        for (int i = 0; i < 12; ++i) p.emplace_back(pct(slotId(s, kFloatIds[i]), S + " " + kFloatNames[i], kFloatDef[i]));
         for (int i = 0; i < 4; ++i)  p.emplace_back(new AudioParameterBool(ParameterID { slotId(s, kBoolIds[i]), 1 }, S + " " + kBoolNames[i], false));
         p.emplace_back(pct("mix_" + String::charToString("abc"[s]), "Mix " + S, mixDef[s]));
     }
@@ -36,7 +36,7 @@ StyrProcessor::StyrProcessor()
 {
     for (int s = 0; s < 3; ++s)
     {
-        for (int i = 0; i < 10; ++i) pf[s][i] = apvts.getRawParameterValue(slotId(s, kFloatIds[i]));
+        for (int i = 0; i < 12; ++i) pf[s][i] = apvts.getRawParameterValue(slotId(s, kFloatIds[i]));
         for (int i = 0; i < 4; ++i)  pb[s][i] = apvts.getRawParameterValue(slotId(s, kBoolIds[i]));
         pmix[s] = apvts.getRawParameterValue("mix_" + String::charToString("abc"[s]));
     }
@@ -71,7 +71,7 @@ void StyrProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer& midi)
     {
         auto& q = sp[s]; const auto v = [&](int i) { return pf[s][i]->load() * 0.01f; };
         q.frag = v(0); q.scatter = v(1); q.morph = v(2); q.smear = v(3); q.pitch = v(4); q.tone = v(5);
-        q.gsize = v(6); q.grate = v(7); q.gpos = v(8); q.gspray = v(9); q.mix = pmix[s]->load() * 0.01f;
+        q.gsize = v(6); q.grate = v(7); q.gpos = v(8); q.gspray = v(9); q.start = v(10); q.end = v(11); q.mix = pmix[s]->load() * 0.01f;
         q.rev = pb[s][0]->load() > 0.5f; q.frz = pb[s][1]->load() > 0.5f; q.loop = pb[s][2]->load() > 0.5f; q.gon = pb[s][3]->load() > 0.5f;
         fp.mix[s] = q.mix; fp.morph[s] = q.morph; fp.smear[s] = q.smear; fp.tone[s] = q.tone;
     }
@@ -191,7 +191,8 @@ void StyrProcessor::randomise()
     Random r;
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<AudioParameterFloat*>(p))
-            if (rp->paramID != "output") rp->setValueNotifyingHost(r.nextFloat());
+            if (rp->paramID != "output" && ! rp->paramID.endsWith("_start") && ! rp->paramID.endsWith("_end"))   // DICE leaves OUTPUT and the trim alone
+                rp->setValueNotifyingHost(r.nextFloat());
 }
 
 void StyrProcessor::initParams()

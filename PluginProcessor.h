@@ -48,7 +48,7 @@ private:
     void applyState(const juce::XmlElement&);
     void render(float* L, float* R, int a, int b);
 
-    std::atomic<float>* pf[3][10] {};
+    std::atomic<float>* pf[3][12] {};
     std::atomic<float>* pb[3][4] {};
     std::atomic<float>* pmix[3] {};
     std::atomic<float>* pIns = nullptr;

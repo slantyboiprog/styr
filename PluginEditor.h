@@ -1,12 +1,14 @@
 #pragma once
 #include "PluginProcessor.h"
 
+// Layout is drawn on a fixed 1000 x 766 canvas and scaled to the window (see StyrEditor).
 namespace ui
 {
 using namespace juce;
+constexpr int kW = 1000, kH = 766;
 inline Font monoFont(float h)  { return Font(FontOptions("Courier New", h, Font::bold)); }
 inline Font serifFont(float h) { return Font(FontOptions("Times New Roman", h, Font::plain)); }
-static const Colour cream(0xffd9d3c3), amber(0xffffb347), slotCol[3] = { Colour(0xff7dffa6), Colour(0xffffb040), Colour(0xff5ac8ff) };
+static const Colour cream(0xffd9d3c3), amber(0xffffb347);
 
 //==============================================================================
 struct StyrLnF : LookAndFeel_V4
@@ -15,16 +17,17 @@ struct StyrLnF : LookAndFeel_V4
     {
         const bool light = (bool) s.getProperties()["cream"];
         auto area = Rectangle<float>((float) x, (float) y, (float) w, (float) h);
-        const float d = jmin(area.getWidth(), area.getHeight()) * 0.74f;
+        float d = (float) (double) s.getProperties().getWithDefault("d", 0.0);       // knob body diameter, set by Knob
+        if (d <= 0.0f) d = jmin(area.getWidth(), area.getHeight()) * 0.74f;
         const auto c = area.getCentre();
         const auto r = Rectangle<float>(d, d).withCentre(c);
         const float a0 = MathConstants<float>::pi * -0.75f, a1 = MathConstants<float>::pi * 0.75f, ang = a0 + pos * (a1 - a0);
 
-        g.setColour(cream.withAlpha(0.55f));
+        g.setColour(cream.withAlpha(0.6f));
         for (int i = 0; i <= 10; ++i)
         {
             const float a = a0 + (a1 - a0) * (float) i / 10.0f;
-            g.drawLine(Line<float>(c.getPointOnCircumference(d * 0.58f, a), c.getPointOnCircumference(d * 0.68f, a)), 1.4f);
+            g.drawLine(Line<float>(c.getPointOnCircumference(d * 0.55f, a), c.getPointOnCircumference(d * 0.63f, a)), 1.4f);
         }
         g.setColour(Colours::black.withAlpha(0.55f));
         g.fillEllipse(r.translated(0.0f, d * 0.07f).expanded(d * 0.04f));
@@ -45,7 +48,7 @@ struct StyrLnF : LookAndFeel_V4
                                          light ? Colour(0xff9f9579) : Colour(0xff1d1d20), cap.getRight(), cap.getBottom(), true));
         g.fillEllipse(cap);
         g.setColour(light ? Colour(0xffb3261a) : amber);
-        g.drawLine(Line<float>(c.getPointOnCircumference(d * 0.14f, ang), c.getPointOnCircumference(d * 0.42f, ang)), d * 0.07f);
+        g.drawLine(Line<float>(c.getPointOnCircumference(d * 0.14f, ang), c.getPointOnCircumference(d * 0.42f, ang)), jmax(2.2f, d * 0.07f));
     }
 
     void drawToggleButton(Graphics& g, ToggleButton& btn, bool, bool down) override
@@ -57,7 +60,7 @@ struct StyrLnF : LookAndFeel_V4
         g.setGradientFill(ColourGradient(Colour(0xffe5dcc3), 0.0f, key.getY(), Colour(0xffb7ad93), 0.0f, key.getBottom(), false));
         g.fillRoundedRectangle(key, 5.0f);
         g.setColour(Colours::white.withAlpha(0.5f)); g.drawLine(key.getX() + 4, key.getY() + 1, key.getRight() - 4, key.getY() + 1);
-        g.setColour(Colour(0xff2a2a2a)); g.setFont(monoFont(10.0f));
+        g.setColour(Colour(0xff2a2a2a)); g.setFont(monoFont(11.0f));
         g.drawText(btn.getButtonText(), key.toNearestInt(), Justification::centred);
         const auto led = Rectangle<float>(7.0f, 7.0f).withCentre({ key.getRight() - 9.0f, key.getY() - 1.0f });
         if (btn.getToggleState()) { g.setColour(Colour(0x55ff3a1f)); g.fillEllipse(led.expanded(3.0f)); }
@@ -75,23 +78,25 @@ struct StyrLnF : LookAndFeel_V4
     }
     void drawButtonText(Graphics& g, TextButton& b, bool, bool down) override
     {
-        g.setColour(Colour(0xffe8dcc0)); g.setFont(monoFont(11.0f));
+        g.setColour(Colour(0xffe8dcc0)); g.setFont(monoFont(12.0f));
         g.drawText(b.getButtonText(), b.getLocalBounds().translated(0, down ? 2 : 0), Justification::centred);
     }
 };
 
 //==============================================================================
+// Rotary knob + name + percentage. 'diameter' is the knob body size in canvas pixels.
 class Knob : public Component
 {
 public:
     std::function<void(String)> onTouch;
 
-    Knob(StyrProcessor& p, const String& id, const String& name, bool light = false) : label(name)
+    Knob(StyrProcessor& p, const String& id, const String& name, bool light = false, float diameter = 39.0f) : label(name)
     {
         s.setSliderStyle(Slider::RotaryVerticalDrag);
         s.setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
         s.setMouseDragSensitivity(220);
         s.getProperties().set("cream", light);
+        s.getProperties().set("d", (double) diameter);
         addAndMakeVisible(s);
         att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(p.apvts, id, s);
         auto* prm = p.apvts.getParameter(id);
@@ -102,9 +107,9 @@ public:
     void paint(Graphics& g) override
     {
         auto b = getLocalBounds();
-        g.setFont(monoFont(10.0f)); g.setColour(cream);
+        g.setFont(monoFont(11.0f)); g.setColour(cream);
         g.drawText(label, b.removeFromBottom(28).removeFromTop(14), Justification::centred);
-        g.setColour(amber);
+        g.setFont(monoFont(12.0f)); g.setColour(amber);
         g.drawText(pctText(), getLocalBounds().removeFromBottom(14), Justification::centred);
     }
 private:
@@ -113,17 +118,53 @@ private:
 };
 
 //==============================================================================
+// One-shot screen: drop / click to load, drag the two amber handles to set where the one-shot starts and ends.
 class DropZone : public Component, public FileDragAndDropTarget, private Timer
 {
 public:
-    DropZone(StyrProcessor& p, int slotIndex) : proc(p), slot(slotIndex) { startTimerHz(8); }
+    std::function<void(String)> onTouch;
+
+    DropZone(StyrProcessor& p, int slotIndex)
+        : proc(p), slot(slotIndex),
+          pStart(*p.apvts.getParameter(slotId(slotIndex, "start"))), pEnd(*p.apvts.getParameter(slotId(slotIndex, "end"))),
+          aStart(pStart, [this](float v) { startV = v; repaint(); }),
+          aEnd  (pEnd,   [this](float v) { endV = v;   repaint(); })
+    {
+        startTimerHz(8);
+        aStart.sendInitialUpdate(); aEnd.sendInitialUpdate();
+    }
 
     bool isInterestedInFileDrag(const StringArray& f) override { return f.size() > 0 && isAudio(File(f[0])); }
     void fileDragEnter(const StringArray&, int, int) override { over = true; repaint(); }
     void fileDragExit(const StringArray&) override { over = false; repaint(); }
     void filesDropped(const StringArray& f, int, int) override { over = false; proc.loadSample(slot, File(f[0])); refresh(); }
+
+    void mouseMove(const MouseEvent& e) override
+    {
+        setMouseCursor(hit(e.position) != 0 ? MouseCursor::LeftRightResizeCursor : MouseCursor::NormalCursor);
+    }
+    void mouseDown(const MouseEvent& e) override
+    {
+        drag = hit(e.position);
+        if (drag == 1) aStart.beginGesture(); else if (drag == 2) aEnd.beginGesture();
+    }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (drag == 0) return;
+        const auto w = waveArea();
+        const float pct = std::round(jlimit(0.0f, 100.0f, (e.position.x - w.getX()) / w.getWidth() * 100.0f));
+        if (drag == 1) { aStart.setValueAsPartOfGesture(jmin(pct, endV - 1.0f));   touch("START", jmin(pct, endV - 1.0f)); }
+        else           { aEnd.setValueAsPartOfGesture(jmax(pct, startV + 1.0f));   touch("END", jmax(pct, startV + 1.0f)); }
+    }
+    void mouseDoubleClick(const MouseEvent& e) override
+    {
+        const int h = hit(e.position);
+        if (h == 1) aStart.setValueAsCompleteGesture(0.0f);
+        else if (h == 2) aEnd.setValueAsCompleteGesture(100.0f);
+    }
     void mouseUp(const MouseEvent& e) override
     {
+        if (drag != 0) { if (drag == 1) aStart.endGesture(); else aEnd.endGesture(); drag = 0; return; }
         if (! e.mouseWasClicked()) return;
         chooser = std::make_unique<FileChooser>("Choose a one-shot", File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
         chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this](const FileChooser& c)
@@ -136,29 +177,66 @@ public:
         auto b = getLocalBounds().toFloat();
         g.setColour(Colour(0xff0b0d0b)); g.fillRoundedRectangle(b, 7.0f);
         g.setColour(Colours::black.withAlpha(0.6f)); g.drawRoundedRectangle(b.reduced(0.5f), 7.0f, 1.5f);
-        g.setColour(over ? ui::slotCol[0] : Colour(0xff5d6a5d));
+        g.setColour(over ? slotCol(0) : Colour(0xff5d6a5d));
         { Path p; p.addRoundedRectangle(b.reduced(2.0f), 6.0f); Path d; PathStrokeType(1.0f).createDashedStroke(d, p, std::array<float, 2> { 4.0f, 3.0f }.data(), 2); g.fillPath(d); }
 
-        const auto wave = b.reduced(6.0f, 4.0f).withTrimmedBottom(14.0f);
+        const auto wave = waveArea();
         if (shown != nullptr)
         {
-            g.setColour(slotCol[slot].withAlpha(0.15f)); g.fillRect(wave.getX(), wave.getCentreY() - 0.5f, wave.getWidth(), 1.0f);
+            g.setColour(slotCol(slot).withAlpha(0.15f)); g.fillRect(wave.getX(), wave.getCentreY() - 0.5f, wave.getWidth(), 1.0f);
             const auto& pk = shown->peaks; const float bw = wave.getWidth() / (float) pk.size();
-            g.setColour(slotCol[slot].withAlpha(0.9f));
+            g.setColour(slotCol(slot).withAlpha(0.9f));
             for (size_t i = 0; i < pk.size(); ++i)
                 g.fillRect(wave.getX() + (float) i * bw, wave.getCentreY() - pk[i] * wave.getHeight() * 0.5f, jmax(1.0f, bw * 0.8f), jmax(1.0f, pk[i] * wave.getHeight()));
         }
-        g.setColour(Colour(0xff8fbf9a)); g.setFont(monoFont(10.0f));
-        g.drawText(shown != nullptr ? shown->name.toUpperCase() : String("DROP ONE-SHOT HERE"), getLocalBounds().removeFromBottom(14).reduced(6, 0), shown != nullptr ? Justification::centredLeft : Justification::centred, true);
+
+        // outside the trim is dimmed, the two handles mark START and END
+        const float xs = xOf(startV), xe = xOf(endV);
+        g.setColour(Colours::black.withAlpha(0.62f));
+        g.fillRect(wave.getX(), wave.getY(), xs - wave.getX(), wave.getHeight());
+        g.fillRect(xe, wave.getY(), wave.getRight() - xe, wave.getHeight());
+        for (float x : { xs, xe })
+        {
+            g.setColour(amber.withAlpha(0.35f)); g.fillRect(x - 3.0f, wave.getY(), 6.0f, wave.getHeight());
+            g.setColour(amber);                   g.fillRect(x - 1.0f, wave.getY(), 2.0f, wave.getHeight());
+            g.fillRoundedRectangle(x - 5.0f, wave.getY() - 3.0f, 10.0f, 8.0f, 2.0f);
+            g.fillRoundedRectangle(x - 5.0f, wave.getBottom() - 5.0f, 10.0f, 8.0f, 2.0f);
+        }
+
+        g.setFont(monoFont(11.0f));
+        auto strip = getLocalBounds().removeFromBottom(18).reduced(8, 0);
+        g.setColour(amber);
+        g.drawText("S " + String((int) std::round(startV)) + "%  E " + String((int) std::round(endV)) + "%", strip.removeFromRight(108), Justification::centredRight);
+        g.setColour(Colour(0xff8fbf9a));
+        if (shown != nullptr) g.drawText(shown->name.toUpperCase(), strip, Justification::centredLeft, true);
+        else { g.setColour(Colour(0xff6f8a76)); g.drawText("DROP ONE-SHOT HERE", wave.toNearestInt(), Justification::centred); }
     }
     bool hasSample() const { return shown != nullptr; }
+    static Colour slotCol(int i) { static const Colour c[3] = { Colour(0xff7dffa6), Colour(0xffffb040), Colour(0xff5ac8ff) }; return c[i]; }
 private:
     static bool isAudio(const File& f) { return f.hasFileExtension("wav;aif;aiff;flac;mp3;ogg"); }
     void refresh() { shown = proc.getSample(slot); repaint(); if (auto* p = getParentComponent()) p->repaint(); }
-    StyrProcessor& proc; int slot; bool over = false; styr::SamplePtr shown; std::unique_ptr<FileChooser> chooser;
+    void touch(const String& what, float v) { if (onTouch) onTouch(what + " " + String((int) v) + "%"); }
+
+    Rectangle<float> waveArea() const { return getLocalBounds().toFloat().reduced(6.0f, 4.0f).withTrimmedBottom(18.0f); }
+    float xOf(float pct) const { const auto w = waveArea(); return w.getX() + w.getWidth() * pct / 100.0f; }
+    int hit(Point<float> p) const                                        // 1 = start handle, 2 = end handle, 0 = none
+    {
+        if (! waveArea().expanded(0.0f, 6.0f).contains(p)) return 0;
+        const float ds = std::abs(p.x - xOf(startV)), de = std::abs(p.x - xOf(endV));
+        if (jmin(ds, de) > 9.0f) return 0;
+        return ds <= de ? 1 : 2;
+    }
+
+    StyrProcessor& proc; int slot;
+    RangedAudioParameter& pStart; RangedAudioParameter& pEnd;
+    float startV = 0.0f, endV = 100.0f;
+    ParameterAttachment aStart, aEnd;
+    int drag = 0; bool over = false; styr::SamplePtr shown; std::unique_ptr<FileChooser> chooser;
 };
 
 //==============================================================================
+// Monitor: heart-monitor trace of the output, knob readouts top left, insanity bottom right.
 class CrtScreen : public Component, private Timer
 {
 public:
@@ -169,7 +247,7 @@ public:
     }
     void setOsd(const String& t) { osd = t; osdTicks = 75; }
 
-    // heart-monitor trace: 3 new points per frame taken from the processor's scope ring, written left to right
+    // 3 new points per frame taken from the processor's scope ring, written left to right
     void timerCallback() override
     {
         const uint32_t w = proc.scopeW.load(std::memory_order_relaxed);
@@ -186,11 +264,11 @@ public:
     void paint(Graphics& g) override
     {
         const auto b = getLocalBounds().toFloat();
-        Path clip; clip.addRoundedRectangle(b, 46.0f);
+        Path clip; clip.addRoundedRectangle(b, 30.0f);
         g.saveState(); g.reduceClipRegion(clip, {});
         g.fillAll(Colour(0xff020402));
 
-        const auto wb = b.reduced(b.getWidth() * 0.07f, 0.0f);
+        const auto wb = b.reduced(b.getWidth() * 0.05f, 0.0f);
         const float wc = b.getCentreY(), amp = b.getHeight() * 0.3f;
         auto X = [&](int i) { return wb.getX() + wb.getWidth() * (float) i / (float) (TR - 1); };
         auto Y = [&](int i) { return wc - trace[(size_t) i] * amp; };
@@ -216,16 +294,16 @@ public:
 
         if (osd.isNotEmpty())                                            // knob readouts, top left
         {
-            g.setFont(monoFont(b.getHeight() * 0.05f));
-            const auto t = b.reduced(b.getWidth() * 0.07f, b.getHeight() * 0.07f).withHeight(b.getHeight() * 0.07f).toNearestInt();
+            g.setFont(monoFont(std::round(b.getHeight() * 0.075f)));
+            const auto t = Rectangle<float>(b.getWidth() * 0.05f, b.getHeight() * 0.05f, b.getWidth() * 0.9f, b.getHeight() * 0.1f).toNearestInt();
             g.setColour(Colour(0xff33ff99).withAlpha(0.25f)); g.drawText(osd, t.expanded(1), Justification::centredLeft);
             g.setColour(Colour(0xff7dffa6)); g.drawText(osd, t, Justification::centredLeft);
         }
 
         {                                                                // insanity readout, bottom right
             const String txt = "INSANITY " + String((int) std::round(insanity->load())) + "%";
-            const auto r = Rectangle<float>(b.getX() + b.getWidth() * 0.07f, b.getHeight() * 0.91f, b.getWidth() * 0.86f, b.getHeight() * 0.09f).toNearestInt();
-            g.setFont(monoFont(b.getHeight() * 0.031f));
+            const auto r = Rectangle<float>(b.getWidth() * 0.05f, b.getHeight() * 0.87f, b.getWidth() * 0.9f, b.getHeight() * 0.1f).toNearestInt();
+            g.setFont(monoFont(std::round(b.getHeight() * 0.058f)));
             g.setColour(Colour(0xff33ff99).withAlpha(0.25f)); g.drawText(txt, r.expanded(1), Justification::centredRight);
             g.setColour(Colour(0xff7dffa6)); g.drawText(txt, r, Justification::centredRight);
         }
@@ -245,9 +323,12 @@ private:
 };
 
 //==============================================================================
+// One controller deck, 314 x 378.
 class ControllerPanel : public Component
 {
 public:
+    static constexpr int W = 314, H = 378;
+
     ControllerPanel(StyrProcessor& p, int s, std::function<void(String)> touch) : slot(s), drop(p, s)
     {
         addAndMakeVisible(drop);
@@ -258,6 +339,7 @@ public:
         static const char* bIds[]    = { "rev", "frz", "loop", "gon" };
         static const char* bLbl[]    = { "REV", "FREEZE", "LOOP", "GRAIN" };
         const String S = String::charToString("ABC"[s]);
+        drop.onTouch = [S, touch](String t) { touch("SLOT " + S + " " + t); };
         for (int i = 0; i < 6; ++i) add(p, slotId(s, mainIds[i]), mainLbl[i], S, touch);
         for (int i = 0; i < 4; ++i) add(p, slotId(s, gIds[i]), gLbl[i], S, touch);
         for (int i = 0; i < 4; ++i)
@@ -268,10 +350,10 @@ public:
     }
     void resized() override
     {
-        drop.setBounds(14, 36, 272, 84);
-        for (int i = 0; i < 6; ++i) knobs[(size_t) i]->setBounds(10 + (i % 3) * 93, 148 + (i / 3) * 84, 93, 84);
-        for (int i = 0; i < 4; ++i) knobs[(size_t) (6 + i)]->setBounds(12 + i * 69, 346, 69, 84);
-        for (int i = 0; i < 4; ++i) btn[i].setBounds(10 + i * 70, 440, 70, 34);
+        drop.setBounds(7, 28, 300, 100);
+        for (int i = 0; i < 6; ++i) knobs[(size_t) i]->setBounds(7 + i * 50, 148, 50, 78);
+        for (int i = 0; i < 4; ++i) knobs[(size_t) (6 + i)]->setBounds(7 + i * 75, 252, 75, 78);
+        for (int i = 0; i < 4; ++i) btn[i].setBounds(7 + i * 75, 340, 75, 34);
     }
     void paint(Graphics& g) override
     {
@@ -279,12 +361,12 @@ public:
         g.setGradientFill(ColourGradient(Colour(0xff2e2e32), 0.0f, 0.0f, Colour(0xff26262a), 0.0f, b.getBottom(), false));
         g.fillRoundedRectangle(b, 12.0f);
         g.setColour(Colours::white.withAlpha(0.12f)); g.drawRoundedRectangle(b.reduced(0.5f), 12.0f, 1.0f);
-        for (float x : { 12.0f, b.getRight() - 12.0f }) screw(g, x, 12.0f);
-        g.setColour(cream); g.setFont(monoFont(12.0f));
-        g.drawText("CONTROLLER " + String::charToString("ABC"[slot]), 28, 6, 200, 20, Justification::centredLeft);
-        g.setColour(drop.hasSample() ? Colour(0xff3dff7a) : Colour(0xff1d3d27)); g.fillEllipse(b.getRight() - 40.0f, 10.0f, 10.0f, 10.0f);
-        section(g, "FRAGMENT / MORPH", 126, 198);
-        section(g, "GRANULIZER", 326, 108);
+        for (float x : { 11.0f, b.getRight() - 11.0f }) screw(g, x, 12.0f);
+        g.setColour(cream); g.setFont(monoFont(13.0f));
+        g.drawText("CONTROLLER " + String::charToString("ABC"[slot]), 24, 3, 200, 20, Justification::centredLeft);
+        g.setColour(drop.hasSample() ? Colour(0xff3dff7a) : Colour(0xff1d3d27)); g.fillEllipse(b.getRight() - 34.0f, 8.0f, 10.0f, 10.0f);
+        section(g, "FRAGMENT / MORPH", 132, 100);
+        section(g, "GRANULIZER", 236, 100);
     }
     static void screw(Graphics& g, float x, float y)
     {
@@ -300,8 +382,8 @@ private:
     }
     void section(Graphics& g, const String& t, int y, int h)
     {
-        g.setColour(Colour(0x33000000)); g.fillRoundedRectangle(8.0f, (float) y, 284.0f, (float) h, 8.0f);
-        g.setColour(Colour(0xffc9a35b)); g.setFont(monoFont(10.0f)); g.drawText(t, 18, y + 4, 240, 14, Justification::centredLeft);
+        g.setColour(Colour(0x33000000)); g.fillRoundedRectangle(4.0f, (float) y, 306.0f, (float) h, 8.0f);
+        g.setColour(Colour(0xffc9a35b)); g.setFont(monoFont(11.0f)); g.drawText(t, 14, y + 3, 240, 14, Justification::centredLeft);
     }
     int slot; DropZone drop; std::vector<std::unique_ptr<Knob>> knobs; ToggleButton btn[4];
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> att[4];
@@ -317,11 +399,11 @@ public:
         for (int s = 0; s < 3; ++s)
         {
             panels[s] = std::make_unique<ControllerPanel>(p, s, touch); addAndMakeVisible(*panels[s]);
-            mix[s] = std::make_unique<Knob>(p, "mix_" + String::charToString("abc"[s]), "MIX " + String::charToString("ABC"[s]), true);
+            mix[s] = std::make_unique<Knob>(p, "mix_" + String::charToString("abc"[s]), "MIX " + String::charToString("ABC"[s]), true, 64.0f);
             mix[s]->onTouch = touch; addAndMakeVisible(*mix[s]);
         }
-        insanity = std::make_unique<Knob>(p, "insanity", "INSANITY", true); insanity->onTouch = touch; addAndMakeVisible(*insanity);
-        output = std::make_unique<Knob>(p, "output", "OUTPUT", false);      output->onTouch = touch;   addAndMakeVisible(*output);
+        insanity = std::make_unique<Knob>(p, "insanity", "INSANITY", true, 74.0f); insanity->onTouch = touch; addAndMakeVisible(*insanity);
+        output = std::make_unique<Knob>(p, "output", "OUTPUT", false, 58.0f);      output->onTouch = touch;   addAndMakeVisible(*output);
         addAndMakeVisible(crt);
         const char* names[] = { "SAVE", "LOAD", "DICE", "INIT" };
         for (int i = 0; i < 4; ++i) { btns[i].setButtonText(names[i]); addAndMakeVisible(btns[i]); }
@@ -337,15 +419,15 @@ public:
 
     void resized() override
     {
-        crt.setBounds(62, 58, 560, 420);
+        crt.setBounds(36, 36, 580, 264);
         for (int i = 0; i < 3; ++i)
         {
-            panels[i]->setBounds(36 + i * 312, 570, 300, 476);
-            mix[i]->setBounds(676 + i * 92, 148, 90, 92);
+            panels[i]->setBounds(20 + i * 323, 368, ControllerPanel::W, ControllerPanel::H);
+            mix[i]->setBounds(652 + i * 104, 36, 104, 123);
         }
-        output->setBounds(682, 262, 84, 92);
-        insanity->setBounds(782, 252, 140, 116);
-        for (int i = 0; i < 4; ++i) btns[i].setBounds(680 + (i % 2) * 134, 396 + (i / 2) * 44, 126, 40);
+        output->setBounds(652, 163, 104, 123);
+        insanity->setBounds(756, 163, 208, 123);
+        for (int i = 0; i < 4; ++i) btns[i].setBounds(652 + i * 79, 290, 75, 38);
     }
 
     void paint(Graphics& g) override
@@ -354,55 +436,42 @@ public:
         g.setGradientFill(ColourGradient(Colour(0xff2a211a), all.getCentreX(), 0.0f, Colour(0xff0e0c0a), all.getCentreX(), all.getBottom(), false)); g.fillAll();
 
         // wooden TV cabinet
-        const Rectangle<float> tv(20, 16, 960, 504);
+        const Rectangle<float> tv(12, 12, 976, 340);
         g.setGradientFill(ColourGradient(Colour(0xff8b6b45), tv.getX(), tv.getY(), Colour(0xff4a331c), tv.getRight(), tv.getBottom(), false));
-        g.fillRoundedRectangle(tv, 26.0f);
+        g.fillRoundedRectangle(tv, 22.0f);
         Random rnd(7); g.setColour(Colours::black.withAlpha(0.07f));
-        for (int i = 0; i < 120; ++i) { const float y = 18.0f + rnd.nextFloat() * 500.0f; g.drawLine(24.0f, y, 976.0f, y + rnd.nextFloat() * 3.0f, 1.0f); }
-        g.setColour(Colours::white.withAlpha(0.18f)); g.drawRoundedRectangle(tv.reduced(1.0f), 26.0f, 1.5f);
+        for (int i = 0; i < 80; ++i) { const float y = 14.0f + rnd.nextFloat() * 336.0f; g.drawLine(16.0f, y, 984.0f, y + rnd.nextFloat() * 3.0f, 1.0f); }
+        g.setColour(Colours::white.withAlpha(0.18f)); g.drawRoundedRectangle(tv.reduced(1.0f), 22.0f, 1.5f);
 
-        // bezel around the glass
-        const Rectangle<float> bez(44, 40, 596, 456);
-        g.setColour(Colour(0xff111111)); g.fillRoundedRectangle(bez, 22.0f);
-        g.setColour(Colours::white.withAlpha(0.12f)); g.drawRoundedRectangle(bez.reduced(0.5f), 22.0f, 1.0f);
+        // bezel around the glass, with the small brand plate underneath
+        const Rectangle<float> bez(24, 24, 604, 316);
+        g.setColour(Colour(0xff111111)); g.fillRoundedRectangle(bez, 18.0f);
+        g.setColour(Colours::white.withAlpha(0.12f)); g.drawRoundedRectangle(bez.reduced(0.5f), 18.0f, 1.0f);
+        nameplate(g, { 280, 308, 92, 24 });
 
         // side panel
-        const Rectangle<float> side(660, 40, 300, 456);
+        const Rectangle<float> side(640, 24, 336, 316);
         g.setGradientFill(ColourGradient(Colour(0xff2b2b2b), 0.0f, side.getY(), Colour(0xff1a1a1a), 0.0f, side.getBottom(), false));
         g.fillRoundedRectangle(side, 14.0f);
 
-        nameplate(g, { 690, 54, 240, 78 });
-
         // deck
-        const Rectangle<float> deck(20, 532, 960, 532);
+        const Rectangle<float> deck(12, 360, 976, 394);
         g.setGradientFill(ColourGradient(Colour(0xffd6ccb5), 0.0f, deck.getY(), Colour(0xffa39a84), 0.0f, deck.getBottom(), false));
-        g.fillRoundedRectangle(deck, 18.0f);
-        g.setColour(Colours::white.withAlpha(0.5f)); g.drawLine(40.0f, 534.0f, 960.0f, 534.0f, 2.0f);
-        const Colour stripe[] = { Colour(0xffc9442a), Colour(0xffe88b2c), Colour(0xffe6c02f), Colour(0xff3f8f5a) };
-        for (int i = 0; i < 4; ++i) { g.setColour(stripe[i]); g.fillRect(36.0f + (float) i * 232.0f, 556.0f, 232.0f, 5.0f); }
-        g.setColour(Colour(0xff3dff7a)); g.fillEllipse(948.0f, 542.0f, 8.0f, 8.0f);
-        ControllerPanel::screw(g, 32.0f, 544.0f);
-        // cable from the console to the TV
-        g.setGradientFill(ColourGradient(Colour(0xff111111), 480.0f, 0.0f, Colour(0xff333333), 500.0f, 0.0f, false));
-        g.fillRoundedRectangle(483.0f, 512.0f, 34.0f, 28.0f, 6.0f);
+        g.fillRoundedRectangle(deck, 16.0f);
+        g.setColour(Colours::white.withAlpha(0.5f)); g.drawLine(30.0f, 362.0f, 970.0f, 362.0f, 2.0f);
     }
 
 private:
-    void nameplate(Graphics& g, Rectangle<float> r)
+    void nameplate(Graphics& g, Rectangle<float> r)                       // small and low-contrast on purpose
     {
-        g.setColour(Colours::black.withAlpha(0.7f)); g.fillRoundedRectangle(r.translated(0.0f, 3.0f), 6.0f);
-        ColourGradient mg(Colour(0xffeceef1), 0.0f, r.getY(), Colour(0xff8a8e95), 0.0f, r.getBottom(), false);
-        mg.addColour(0.45, Colour(0xffa3a7ad)); mg.addColour(0.62, Colour(0xffd9dce0));
-        g.setGradientFill(mg); g.fillRoundedRectangle(r, 6.0f);
-        Random brush(3);                                                     // brushed-metal grain
-        for (float x = r.getX() + 2.0f; x < r.getRight() - 2.0f; x += 2.0f) { g.setColour(Colours::black.withAlpha(brush.nextFloat() * 0.07f)); g.drawLine(x, r.getY() + 2.0f, x, r.getBottom() - 2.0f, 1.0f); }
-        g.setColour(Colours::white.withAlpha(0.8f)); g.drawRoundedRectangle(r.reduced(1.0f), 6.0f, 1.0f);
-        g.setColour(Colours::black.withAlpha(0.5f)); g.drawRoundedRectangle(r, 6.0f, 1.0f);
-        ControllerPanel::screw(g, r.getX() + 12.0f, r.getCentreY()); ControllerPanel::screw(g, r.getRight() - 12.0f, r.getCentreY());
-        g.setFont(serifFont(58.0f));                                         // engraved lowercase Times New Roman
+        g.setColour(Colours::black.withAlpha(0.45f)); g.fillRoundedRectangle(r.translated(0.0f, 1.0f), 4.0f);
+        g.setGradientFill(ColourGradient(Colour(0xff8d9096), 0.0f, r.getY(), Colour(0xff62656b), 0.0f, r.getBottom(), false));
+        g.fillRoundedRectangle(r, 4.0f);
+        g.setColour(Colours::white.withAlpha(0.22f)); g.drawRoundedRectangle(r.reduced(0.5f), 3.5f, 1.0f);
+        g.setFont(serifFont(20.0f));
         const auto t = r.toNearestInt();
-        g.setColour(Colours::white.withAlpha(0.8f)); g.drawText("styr", t.translated(0, 1), Justification::centred);
-        g.setColour(Colour(0xff565960));            g.drawText("styr", t, Justification::centred);
+        g.setColour(Colours::white.withAlpha(0.22f)); g.drawText("styr", t.translated(0, 1), Justification::centred);
+        g.setColour(Colour(0xff3b3e44));              g.drawText("styr", t, Justification::centred);
     }
 
     StyrProcessor& proc; CrtScreen crt;

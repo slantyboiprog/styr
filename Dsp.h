@@ -31,6 +31,7 @@ struct SlotParams
 {
     float frag = 0, scatter = 0, morph = 0.5f, smear = 0, pitch = 0.5f, tone = 0.5f;
     float gsize = 0.4f, grate = 0.5f, gpos = 0.3f, gspray = 0.2f, mix = 1.0f;
+    float start = 0.0f, end = 1.0f;     // trim region of the one-shot (fraction of its length)
     bool rev = false, frz = false, loop = false, gon = false;
 };
 
@@ -81,9 +82,29 @@ struct SlotVoice
     Frag fr[2];
     Grain gr[24];
 
+    // The playable part of the sample (START / END), never shorter than 64 samples.
+    static void region(const SampleData& s, const SlotParams& p, double& lo, double& hi) noexcept
+    {
+        const double n = (double) s.length();
+        lo = juce::jlimit(0.0, n - 64.0, (double) p.start * n);
+        hi = juce::jlimit(lo + 64.0, n, (double) p.end * n);
+    }
+
+    // Reads inside [lo,hi) only, with a ~1 ms fade at both edges so a trimmed one-shot never clicks.
+    static float readRegion(const float* d, int n, double pos, double lo, double hi) noexcept
+    {
+        if (pos < lo || pos >= hi) return 0.0f;
+        const double fade = std::min(48.0, (hi - lo) * 0.25);
+        float g = 1.0f;
+        if (pos - lo < fade) g = (float) ((pos - lo) / fade);
+        if (hi - pos < fade) g = std::min(g, (float) ((hi - pos) / fade));
+        return g * readHermite(d, n, pos);
+    }
+
     void reset(const SampleData& s, const SlotParams& p)
     {
-        head = p.rev ? (double) s.length() - 1.0 : 0.0;
+        double lo, hi; region(s, p, lo, hi);
+        head = p.rev ? hi - 1.0 : lo;
         ended = false; turn = 0; fclock = 1e9; gclock = 1e9; lastStart = head;
         for (auto& f : fr) f.on = false;
         for (auto& g : gr) g.on = false;
@@ -96,20 +117,29 @@ struct SlotVoice
         const int n = s.length();
         const float* d = s.mono.getReadPointer(0);
         const double dirS = p.rev ? -1.0 : 1.0;
+        double lo, hi; region(s, p, lo, hi);
 
         if (! p.frz) head += dirS * ratio;
-        if (p.loop) { while (head >= n) head -= n; while (head < 0) head += n; }
-        else if (head >= n || head < 0) ended = true;
+        if (p.loop)
+        {
+            if (head >= hi || head < lo)
+            {
+                const double L = hi - lo;
+                head = lo + std::fmod(head - lo, L);
+                if (head < lo) head += L;
+            }
+        }
+        else if (head >= hi || head < lo) ended = true;
         if (p.gon) ended = false;
 
-        if (p.gon)                    return grains(d, n, p, ratio, sr, dirS, rng);
-        if (p.frag > 0.01f || p.frz)  return frags(d, n, p, ratio, sr, dirS, rng);
-        return ended ? 0.0f : readHermite(d, n, head);
+        if (p.gon)                    return grains(d, n, p, ratio, sr, dirS, rng, lo, hi);
+        if (p.frag > 0.01f || p.frz)  return frags(d, n, p, ratio, sr, dirS, rng, lo, hi);
+        return ended ? 0.0f : readRegion(d, n, head, lo, hi);
     }
 
 private:
     // FRAG: Hann-windowed fragments, 50% overlap (sums to unity). Repeats = stutter, SCATTER = random jumps / reverse.
-    float frags(const float* d, int n, const SlotParams& p, double ratio, double sr, double dirS, Rng& rng) noexcept
+    float frags(const float* d, int n, const SlotParams& p, double ratio, double sr, double dirS, Rng& rng, double lo, double hi) noexcept
     {
         const double L = std::max(64.0, 0.001 * sr * 400.0 * std::pow(0.03, (double) p.frag));
         const double hop = L * 0.5;
@@ -120,7 +150,7 @@ private:
             auto& f = fr[turn]; turn ^= 1;
             double st = head;
             if (rng.next() < p.frag * 0.45f) st = lastStart;
-            if (rng.next() < p.scatter)      st = (double) rng.next() * (double) (n - 1);
+            if (rng.next() < p.scatter)      st = lo + (double) rng.next() * (hi - lo - 1.0);
             lastStart = st;
             f.start = st; f.age = 0; f.len = L; f.on = true;
             f.dir = (rng.next() < p.scatter * 0.5f) ? -1.0 : 1.0;
@@ -129,17 +159,18 @@ private:
         for (auto& f : fr)
             if (f.on)
             {
-                o += hannAt(f.age / f.len) * readHermite(d, n, f.start + f.dir * dirS * f.age * ratio);
+                o += hannAt(f.age / f.len) * readRegion(d, n, f.start + f.dir * dirS * f.age * ratio, lo, hi);
                 if ((f.age += 1.0) >= f.len) f.on = false;
             }
         return o;
     }
 
-    // GRANULIZER: SIZE 5-250ms, RATE 2-80 grains/s, POS in sample, SPRAY = position + pitch scatter. Gain-normalised by overlap.
-    float grains(const float* d, int n, const SlotParams& p, double ratio, double sr, double dirS, Rng& rng) noexcept
+    // GRANULIZER: SIZE 5-250ms, RATE 2-80 grains/s, POS inside the trimmed region, SPRAY = position + pitch scatter. Gain-normalised by overlap.
+    float grains(const float* d, int n, const SlotParams& p, double ratio, double sr, double dirS, Rng& rng, double lo, double hi) noexcept
     {
         const double rate = 2.0 * std::pow(40.0, (double) p.grate);
         const double interval = sr / rate;
+        const double span = hi - lo;
         gclock += 1.0;
         if (gclock >= interval)
         {
@@ -148,8 +179,8 @@ private:
                 if (! g.on)
                 {
                     const int len = std::max(32, (int) (0.001 * sr * 5.0 * std::pow(50.0, (double) p.gsize)));
-                    double c = (double) p.gpos * (n - 1) + (rng.next() * 2.0 - 1.0) * p.gspray * 0.25 * n;
-                    g.pos = juce::jlimit(0.0, (double) (n - 1), c);
+                    double c = lo + (double) p.gpos * (span - 1.0) + (rng.next() * 2.0 - 1.0) * p.gspray * 0.25 * span;
+                    g.pos = juce::jlimit(lo, hi - 1.0, c);
                     g.inc = dirS * ratio * (1.0 + (rng.next() - 0.5) * p.gspray * 0.06);
                     g.age = 0; g.len = len;
                     g.gain = (float) (1.0 / std::sqrt(std::max(1.0, (double) len / interval)));
@@ -161,9 +192,9 @@ private:
         for (auto& g : gr)
             if (g.on)
             {
-                o += g.gain * hannAt((double) g.age / (double) g.len) * readHermite(d, n, g.pos);
+                o += g.gain * hannAt((double) g.age / (double) g.len) * readRegion(d, n, g.pos, lo, hi);
                 g.pos += g.inc;
-                if (++g.age >= g.len || g.pos < 0.0 || g.pos >= n) g.on = false;
+                if (++g.age >= g.len || g.pos < lo || g.pos >= hi) g.on = false;
             }
         return o;
     }
