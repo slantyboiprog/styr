@@ -162,26 +162,24 @@ private:
 class CrtScreen : public Component, private Timer
 {
 public:
-    explicit CrtScreen(StyrProcessor& p) : proc(p), img(Image::RGB, W, H, true) { startTimerHz(30); osd = "styr"; }
+    explicit CrtScreen(StyrProcessor& p) : proc(p), insanity(p.apvts.getRawParameterValue("insanity"))
+    {
+        trace.fill(0.0f);
+        startTimerHz(30);
+    }
     void setOsd(const String& t) { osd = t; osdTicks = 75; }
 
+    // heart-monitor trace: 3 new points per frame taken from the processor's scope ring, written left to right
     void timerCallback() override
     {
-        img.moveImageSection(0, 0, 2, 0, W - 2, H);
-        Image::BitmapData bd(img, W - 2, 0, 2, H, Image::BitmapData::writeOnly);
-        for (int y = 0; y < H; ++y)
+        const uint32_t w = proc.scopeW.load(std::memory_order_relaxed);
+        for (int k = 2; k >= 0; --k)
         {
-            const int band = jlimit(0, styr::MorphEngine::NB - 1, (int) ((1.0f - (float) y / (float) H) * (float) (styr::MorphEngine::NB - 1)));
-            float rgb[3] = { 0.01f, 0.02f, 0.01f };
-            for (int n = 0; n < 3; ++n)
-            {
-                const float v = std::pow(proc.morph.spec[n][band].load(std::memory_order_relaxed), 1.5f);
-                rgb[0] += v * slotCol[n].getFloatRed(); rgb[1] += v * slotCol[n].getFloatGreen(); rgb[2] += v * slotCol[n].getFloatBlue();
-            }
-            const auto col = Colour::fromFloatRGBA(jmin(1.0f, rgb[0]), jmin(1.0f, rgb[1]), jmin(1.0f, rgb[2]), 1.0f);
-            for (int x = 0; x < 2; ++x) bd.setPixelColour(x, y, col);
+            const float v = proc.scope[(w - 1u - (uint32_t) (k * 170)) & 511u].load(std::memory_order_relaxed);
+            trace[(size_t) head] = jlimit(-1.0f, 1.0f, v * 2.4f);
+            head = (head + 1) % TR;
         }
-        if (osdTicks > 0 && --osdTicks == 0) osd = "styr";
+        if (osdTicks > 0 && --osdTicks == 0) osd = {};
         repaint();
     }
 
@@ -191,37 +189,59 @@ public:
         Path clip; clip.addRoundedRectangle(b, 46.0f);
         g.saveState(); g.reduceClipRegion(clip, {});
         g.fillAll(Colour(0xff020402));
-        g.setImageResamplingQuality(Graphics::mediumResamplingQuality);
-        g.drawImage(img, b);
 
-        Path wave; const uint32_t w0 = proc.scopeW.load(std::memory_order_relaxed);
-        const auto wb = b.reduced(b.getWidth() * 0.07f, 0.0f).withTrimmedTop(b.getHeight() * 0.68f).withTrimmedBottom(b.getHeight() * 0.08f);
-        for (int i = 0; i < 512; ++i)
+        const auto wb = b.reduced(b.getWidth() * 0.07f, 0.0f);
+        const float wc = b.getCentreY(), amp = b.getHeight() * 0.3f;
+        auto X = [&](int i) { return wb.getX() + wb.getWidth() * (float) i / (float) (TR - 1); };
+        auto Y = [&](int i) { return wc - trace[(size_t) i] * amp; };
+        constexpr int gap = 14, N = TR - gap, CH = 6;                    // small gap ahead of the head, like a hospital monitor
+        const PathStrokeType::JointStyle js = PathStrokeType::curved;
+        for (int j0 = 0; j0 < N - 1; j0 += CH)
         {
-            const float v = jlimit(-1.0f, 1.0f, proc.scope[(w0 + (uint32_t) i) & 511].load(std::memory_order_relaxed));
-            const float px = wb.getX() + wb.getWidth() * (float) i / 511.0f, py = wb.getCentreY() - v * wb.getHeight() * 0.5f;
-            if (i == 0) wave.startNewSubPath(px, py); else wave.lineTo(px, py);
+            const float al = std::pow((float) j0 / (float) N, 1.6f) * 0.95f + 0.05f;   // old samples fade out
+            Path p; int prev = -1;
+            for (int j = j0; j <= jmin(N - 1, j0 + CH); ++j)
+            {
+                const int i = (head + gap + j) % TR;
+                if (prev < 0 || i < prev) p.startNewSubPath(X(i), Y(i)); else p.lineTo(X(i), Y(i));
+                prev = i;
+            }
+            g.setColour(Colour(0xff55ff99).withAlpha(0.12f * al)); g.strokePath(p, PathStrokeType(8.0f, js, PathStrokeType::rounded));
+            g.setColour(Colour(0xff55ff99).withAlpha(0.25f * al)); g.strokePath(p, PathStrokeType(4.0f, js, PathStrokeType::rounded));
+            g.setColour(Colour(0xffb5ffd0).withAlpha(al));         g.strokePath(p, PathStrokeType(1.8f, js, PathStrokeType::rounded));
         }
-        g.setColour(Colour(0xff55ff99).withAlpha(0.12f)); g.strokePath(wave, PathStrokeType(8.0f));
-        g.setColour(Colour(0xff55ff99).withAlpha(0.25f)); g.strokePath(wave, PathStrokeType(4.0f));
-        g.setColour(Colour(0xffb5ffd0)); g.strokePath(wave, PathStrokeType(1.6f));
+        const int hi = (head - 1 + TR) % TR;                              // bright dot at the newest sample
+        g.setColour(Colour(0x5955ff99)); g.fillEllipse(Rectangle<float>(14.0f, 14.0f).withCentre({ X(hi), Y(hi) }));
+        g.setColour(Colour(0xffe8fff0)); g.fillEllipse(Rectangle<float>(5.2f, 5.2f).withCentre({ X(hi), Y(hi) }));
 
-        g.setFont(monoFont(b.getHeight() * 0.05f));
-        const auto t = b.reduced(b.getWidth() * 0.07f, b.getHeight() * 0.07f).withHeight(b.getHeight() * 0.07f).toNearestInt();
-        g.setColour(Colour(0xff33ff99).withAlpha(0.25f)); g.drawText(osd, t.expanded(1), Justification::centredLeft);
-        g.setColour(Colour(0xff7dffa6)); g.drawText(osd, t, Justification::centredLeft);
+        if (osd.isNotEmpty())                                            // knob readouts, top left
+        {
+            g.setFont(monoFont(b.getHeight() * 0.05f));
+            const auto t = b.reduced(b.getWidth() * 0.07f, b.getHeight() * 0.07f).withHeight(b.getHeight() * 0.07f).toNearestInt();
+            g.setColour(Colour(0xff33ff99).withAlpha(0.25f)); g.drawText(osd, t.expanded(1), Justification::centredLeft);
+            g.setColour(Colour(0xff7dffa6)); g.drawText(osd, t, Justification::centredLeft);
+        }
+
+        {                                                                // insanity readout, bottom right
+            const String txt = "INSANITY " + String((int) std::round(insanity->load())) + "%";
+            const auto r = Rectangle<float>(b.getX() + b.getWidth() * 0.07f, b.getHeight() * 0.91f, b.getWidth() * 0.86f, b.getHeight() * 0.09f).toNearestInt();
+            g.setFont(monoFont(b.getHeight() * 0.031f));
+            g.setColour(Colour(0xff33ff99).withAlpha(0.25f)); g.drawText(txt, r.expanded(1), Justification::centredRight);
+            g.setColour(Colour(0xff7dffa6)); g.drawText(txt, r, Justification::centredRight);
+        }
 
         g.setColour(Colours::black.withAlpha(0.26f));
         for (float y = 0.0f; y < b.getHeight(); y += 3.0f) g.fillRect(0.0f, y, b.getWidth(), 1.4f);
         ColourGradient vg(Colours::transparentBlack, b.getCentreX(), b.getCentreY(), Colour(0xd8000000), b.getX(), b.getY(), true);
         vg.addColour(0.55, Colours::transparentBlack);
         g.setGradientFill(vg); g.fillRect(b);
-        g.setColour(Colours::white.withAlpha(0.06f)); g.fillEllipse(b.getWidth() * 0.08f, b.getHeight() * 0.04f, b.getWidth() * 0.4f, b.getHeight() * 0.22f);
         g.restoreState();
     }
 private:
-    static constexpr int W = 200, H = 150;
-    StyrProcessor& proc; Image img; String osd; int osdTicks = 0;
+    static constexpr int TR = 280;
+    StyrProcessor& proc; std::atomic<float>* insanity;
+    std::array<float, (size_t) TR> trace; int head = 0;
+    String osd; int osdTicks = 0;
 };
 
 //==============================================================================
