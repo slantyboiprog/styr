@@ -26,11 +26,11 @@ juce_add_plugin(Styr
     COPY_PLUGIN_AFTER_BUILD ${STYR_COPY_AFTER_BUILD})
 
 target_sources(Styr PRIVATE
-    Source/Dsp.h
-    Source/PluginProcessor.h
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.h
-    Source/PluginEditor.cpp)
+    Dsp.h
+    PluginProcessor.h
+    PluginProcessor.cpp
+    PluginEditor.h
+    PluginEditor.cpp)
 
 target_compile_features(Styr PRIVATE cxx_std_17)
 target_compile_definitions(Styr PUBLIC
